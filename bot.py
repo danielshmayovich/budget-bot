@@ -369,7 +369,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /recurring - תשלומים קבועים (משכנתא, מנויים...)\n"
         "• /applyrecurring - הוסף כל התשלומים הקבועים לחודש\n"
         "• /resetmonth - איפוס יעד/ביצוע לחודש נבחר\n"
-        "• /newyear - ארכוב ופתיחת שנה חדשה (כל 12 החודשים)\n"
+        "• /newyear - יצירת 12 גיליונות ריקים לשנה הבאה\n"
         "• /undo - בטל את ההוצאה/העברה האחרונה\n"
         "• /export - הורד קובץ האקסל\n\n"
         "הוספת הוצאה:\n"
@@ -600,17 +600,16 @@ async def cmd_resetmonth(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_newyear(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Archive the current file, then reset all 12 months for a fresh year."""
-    year = datetime.now().year
+    """Create 12 blank sheets for next year — current year stays untouched."""
+    year = datetime.now().year + 1
     await update.message.reply_text(
-        f"🎊 *פתיחת שנה חדשה*\n\n"
-        f"זה יארכיב קודם את כל נתוני {year} (יישלח אליך קובץ מלא),\n"
-        f"ורק אחר כך יאפס את *כל 12 החודשים* יחד.\n\n"
-        f"מה לאפס בכל החודשים?",
+        f"🎊 *פתיחת שנה חדשה — {year}*\n\n"
+        f"זה ייצור 12 גיליונות חדשים לשנת {year} (עם מבנה הקטגוריות),\n"
+        f"כשיעד וביצוע *ריקים לגמרי* — תמלא אותם בעצמך.\n"
+        f"נתוני {year - 1} יישארו בדיוק כמו שהם, בלי שום שינוי.\n\n"
+        f"להמשיך?",
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📊 ביצוע (הוצאות) בלבד", callback_data="newyearwhat:actual")],
-            [InlineKeyboardButton("🎯 יעד (תקציב) בלבד",     callback_data="newyearwhat:budget")],
-            [InlineKeyboardButton("🗑️ הכל (יעד + ביצוע)",    callback_data="newyearwhat:both")],
+            [InlineKeyboardButton(f"✅ כן, צור גיליונות ל-{year}", callback_data=f"confirmnewyear:{year}")],
             [InlineKeyboardButton("❌ ביטול", callback_data="cancel")],
         ]),
         parse_mode="Markdown",
@@ -813,7 +812,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=kb, parse_mode="Markdown"
             )
             return
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         loop = asyncio.get_event_loop()
         try:
             await loop.run_in_executor(None, excel_handler.set_budget, pb["row"], amount, sheet_name)
@@ -998,7 +997,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pay_type   = parts[2]
         row        = int(parts[3])
         amount     = float(parts[4])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         name       = context.user_data.pop("pending_name", f"שורה {row}")
         pay_label  = PAY_LABELS.get(pay_type, pay_type)
 
@@ -1086,7 +1085,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         month_num      = int(parts[4])
         pay_type       = parts[5]
         expense_amount = float(parts[6])
-        sheet_name     = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name     = excel_handler.sheet_for_month(month_num)
         pay_label      = PAY_LABELS.get(pay_type, pay_type)
         sender_id      = query.message.chat_id
 
@@ -1151,7 +1150,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pay_type   = parts[2]
         row        = int(parts[3])
         amount     = float(parts[4])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         pay_label  = PAY_LABELS.get(pay_type, pay_type)
         try:
             cats = excel_handler.get_categories(sheet_name)
@@ -1214,7 +1213,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         to_row     = int(parts[2])
         amount     = float(parts[3])
         month_num  = int(parts[4])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         sender_id  = query.message.chat_id
         try:
             cats      = excel_handler.get_categories(sheet_name)
@@ -1266,7 +1265,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data.startswith("budviewmonth:"):
         month_num  = int(data.split(":")[1])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         try:
             cats = excel_handler.get_categories(sheet_name)
         except Exception as e:
@@ -1286,7 +1285,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts     = data.split(":")
         row       = int(parts[1])
         month_num = int(parts[2]) if len(parts) > 2 and parts[2] else None
-        sheet_name = excel_handler.MONTH_SHEETS[month_num] if month_num else None
+        sheet_name = excel_handler.sheet_for_month(month_num) if month_num else None
         try:
             cats = excel_handler.get_categories(sheet_name)
         except Exception as e:
@@ -1305,7 +1304,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data.startswith("resetmonth:"):
         month_num  = int(data.split(":")[1])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         await query.edit_message_text(
             f"🗑️ *איפוס חודש {sheet_name.strip()}*\n\nמה לאפס?",
             reply_markup=InlineKeyboardMarkup([
@@ -1321,7 +1320,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts      = data.split(":")
         month_num  = int(parts[1])
         mode       = parts[2]
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         desc = {
             "actual": "• כל ההוצאות שנרשמו יימחקו\n• יעדי התקציב (עמודה D) יישמרו",
             "budget": "• יעדי התקציב (עמודה D) יימחקו\n• ההוצאות שנרשמו יישמרו",
@@ -1343,7 +1342,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts      = data.split(":")
         month_num  = int(parts[1])
         mode       = parts[2] if len(parts) > 2 else "actual"
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         clear_actual = mode in ("actual", "both")
         clear_budget = mode in ("budget", "both")
         await query.edit_message_text(f"⏳ מאפס את חודש {sheet_name.strip()}...")
@@ -1368,94 +1367,24 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown",
         )
 
-    elif data.startswith("newyearwhat:"):
-        mode = data.split(":")[1]
-        year = datetime.now().year
-        desc = {
-            "actual": "• כל ההוצאות שנרשמו ב-12 החודשים יימחקו\n• יעדי התקציב יישמרו",
-            "budget": "• יעדי התקציב ב-12 החודשים יימחקו\n• ההוצאות שנרשמו יישמרו",
-            "both":   "• כל ההוצאות וגם יעדי התקציב ב-12 החודשים יימחקו",
-        }[mode]
-        await query.edit_message_text(
-            f"⚠️ *פתיחת שנה חדשה*\n\n"
-            f"• תחילה יישלח אליך ארכיון מלא של נתוני {year}\n"
-            f"{desc}\n"
-            f"• *אין דרך חזרה!*\n\n"
-            f"בטוח שרוצה להמשיך?",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🎊 כן, פתח שנה חדשה", callback_data=f"confirmnewyear:{mode}")],
-                [InlineKeyboardButton("❌ ביטול", callback_data="cancel")],
-            ]),
-            parse_mode="Markdown",
-        )
-
     elif data.startswith("confirmnewyear:"):
-        mode = data.split(":")[1]
-        clear_actual = mode in ("actual", "both")
-        clear_budget = mode in ("budget", "both")
-        year = datetime.now().year
-
-        excel_path = os.getenv("EXCEL_PATH", "")
-        if not excel_path or not os.path.exists(excel_path):
-            await query.edit_message_text("⚠️ קובץ האקסל לא נמצא")
-            return
-
-        await query.edit_message_text("⏳ יוצר ארכיון...")
-        archive_name = f"תקציב_ארכיון_{year}.xlsx"
-        archive_path = os.path.join(os.path.dirname(excel_path), archive_name)
-        try:
-            shutil.copy2(excel_path, archive_path)
-        except Exception as exc:
-            logging.error("newyear archive copy failed: %s", exc)
-            await query.edit_message_text(f"⚠️ שגיאה ביצירת ארכיון: {exc}")
-            return
-
-        try:
-            await context.bot.send_document(
-                chat_id=query.message.chat_id,
-                document=open(archive_path, "rb"),
-                filename=archive_name,
-                caption=f"📦 ארכיון מלא של נתוני {year} — שמור את הקובץ הזה במקום בטוח",
-            )
-        except Exception as exc:
-            logging.error("newyear archive send failed: %s", exc)
-
-        drive_note = ""
-        try:
-            import drive_backup
-            ok, msg = drive_backup.backup_to_drive(archive_path)
-            drive_note = f"\n{msg}" if ok else f"\n⚠️ גיבוי ל-Drive לא בוצע: {msg}"
-        except Exception as exc:
-            drive_note = f"\n⚠️ גיבוי ל-Drive נכשל: {exc}"
-
-        await query.edit_message_text("⏳ מאפס את כל 12 החודשים...")
+        year = int(data.split(":")[1])
+        await query.edit_message_text(f"⏳ יוצר גיליונות לשנת {year}...")
         loop = asyncio.get_event_loop()
-        total_cleared = 0
-        errors = []
-        for num in range(1, 13):
-            sheet_name = excel_handler.MONTH_SHEETS[num]
-            try:
-                cleared = await loop.run_in_executor(
-                    None, excel_handler.reset_month, sheet_name, clear_actual, clear_budget
-                )
-                total_cleared += cleared
-            except Exception as exc:
-                errors.append(f"{sheet_name.strip()}: {exc}")
+        try:
+            created, skipped = await loop.run_in_executor(None, excel_handler.create_year_sheets, year)
+        except Exception as exc:
+            logging.error("create_year_sheets failed: %s", exc)
+            await query.edit_message_text(f"⚠️ שגיאה ביצירת שנה חדשה: {exc}")
+            return
 
-        saved_note = {
-            "actual": "יעדי התקציב נשמרו",
-            "budget": "ההוצאות נשמרו",
-            "both":   "הכל אופס",
-        }[mode]
-        summary = (
-            f"✅ *שנה חדשה נפתחה!*\n\n"
-            f"📦 ארכיון {year} נשלח אליך למעלה{drive_note}\n\n"
-            f"🗑️ אופסו 12 החודשים — {saved_note}\n"
-            f"נמחקו {total_cleared} ערכים בסה\"כ"
-        )
-        if errors:
-            summary += "\n\n⚠️ שגיאות:\n" + "\n".join(errors)
-        await query.edit_message_text(summary, parse_mode="Markdown")
+        lines = [f"✅ *שנת {year} מוכנה!*\n"]
+        if created:
+            lines.append(f"נוצרו {len(created)} גיליונות חדשים (ריקים): {', '.join(created)}")
+        if skipped:
+            lines.append(f"\nדולגו (כבר קיימים): {', '.join(skipped)}")
+        lines.append(f"\nהיעד והביצוע בגיליונות החדשים ריקים לגמרי. אפשר כבר עכשיו למלא יעדים עם /budget.")
+        await query.edit_message_text("\n".join(lines), parse_mode="Markdown")
 
     elif data.startswith("undoexp:"):
         # undoexp:row:col:month_num — undo the specific expense cell written
@@ -1463,7 +1392,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         row        = int(parts[1])
         col        = int(parts[2])
         month_num  = int(parts[3])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         sender_id  = query.message.chat_id
         loop = asyncio.get_event_loop()
         try:
@@ -1665,7 +1594,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts     = data.split(":")
         page      = int(parts[1])
         month_num = int(parts[2]) if len(parts) > 2 and parts[2] else None
-        sheet_name = excel_handler.MONTH_SHEETS[month_num] if month_num else None
+        sheet_name = excel_handler.sheet_for_month(month_num) if month_num else None
         try:
             cats = excel_handler.get_categories(sheet_name)
         except Exception as e:
@@ -1679,7 +1608,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         month_num  = int(parts[1])
         row        = int(parts[2])
         amount     = float(parts[3])
-        sheet_name = excel_handler.MONTH_SHEETS[month_num]
+        sheet_name = excel_handler.sheet_for_month(month_num)
         pb         = context.user_data.pop("pending_budget", None)
         name       = pb["name"] if pb else f"שורה {row}"
 

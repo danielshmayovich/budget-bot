@@ -20,6 +20,8 @@ MONTH_SHEETS = {
     9: "ספטמבר ", 10: "אוקטובר ", 11: "נובמבר  ", 12: "דצמבר "
 }
 
+BASE_YEAR = 2026  # the calendar year the un-suffixed sheets above belong to
+
 EXPENSE_START_ROW = 6
 EXPENSE_END_ROW   = 111
 INCOME_START_ROW  = 117
@@ -35,8 +37,64 @@ _cat_cache: dict = {}  # sheet_name -> (cats, timestamp)
 CACHE_TTL = 120  # seconds
 
 
+def sheet_for_month(month_num, year=None):
+    """Sheet name for a given month, resolved to a specific calendar year.
+
+    The original (un-suffixed) sheets belong to BASE_YEAR; any other year
+    gets its own "<month> <year>" sheet, created via create_year_sheets().
+    """
+    if year is None:
+        year = datetime.now().year
+    if year == BASE_YEAR:
+        return MONTH_SHEETS[month_num]
+    return f"{MONTH_SHEETS[month_num].strip()} {year}"
+
+
 def current_sheet():
-    return MONTH_SHEETS[datetime.now().month]
+    now = datetime.now()
+    return sheet_for_month(now.month, now.year)
+
+
+def create_year_sheets(year):
+    """Create 12 blank sheets for `year` (budget + actual both empty), copied
+    from the base month-sheet structure. Existing sheets for that year are
+    left as-is (safe to call again). The base year's sheets are never touched.
+    """
+    wb = _load_wb(write=True)
+    created, skipped = [], []
+    try:
+        for num in range(1, 13):
+            base_name = MONTH_SHEETS[num]
+            new_name = sheet_for_month(num, year)
+            if new_name == base_name or new_name in wb.sheetnames:
+                skipped.append(new_name.strip())
+                continue
+            new_ws = wb.copy_worksheet(wb[base_name])
+            new_ws.title = new_name
+            for row_range in [(EXPENSE_START_ROW, EXPENSE_END_ROW), (INCOME_START_ROW, CAT_END_ROW)]:
+                for r in range(row_range[0], row_range[1] + 1):
+                    new_ws.cell(r, COL_BUDGET).value = None
+                    for c in range(COL_EXP_START, COL_EXP_END + 1):
+                        new_ws.cell(r, c).value = None
+            created.append(new_name.strip())
+    except Exception as e:
+        wb.close()
+        raise IOError(f"שגיאה ביצירת גיליונות לשנת {year}: {e}") from e
+
+    tmp_path = EXCEL_PATH + ".tmp"
+    try:
+        _wb_save_safe(wb, tmp_path)
+        os.replace(tmp_path, EXCEL_PATH)
+    except Exception as e:
+        wb.close()
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise IOError(f"שגיאה בשמירת הקובץ: {e}") from e
+    wb.close()
+    _cat_cache.clear()
+    return created, skipped
 
 
 def _last_action_path():
