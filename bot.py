@@ -368,6 +368,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /budget - עדכון יעדי תקציב לפי קטגוריה\n"
         "• /recurring - תשלומים קבועים (משכנתא, מנויים...)\n"
         "• /applyrecurring - הוסף כל התשלומים הקבועים לחודש\n"
+        "• /resetmonth - איפוס יעד/ביצוע לחודש נבחר\n"
+        "• /newyear - ארכוב ופתיחת שנה חדשה (כל 12 החודשים)\n"
         "• /undo - בטל את ההוצאה/העברה האחרונה\n"
         "• /export - הורד קובץ האקסל\n\n"
         "הוספת הוצאה:\n"
@@ -593,6 +595,24 @@ async def cmd_resetmonth(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "בחר את החודש שרוצה לאפס:\n"
         "_(בשלב הבא תבחר מה בדיוק לאפס — יעד, ביצוע, או הכל)_",
         reply_markup=InlineKeyboardMarkup(rows),
+        parse_mode="Markdown",
+    )
+
+
+async def cmd_newyear(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Archive the current file, then reset all 12 months for a fresh year."""
+    year = datetime.now().year
+    await update.message.reply_text(
+        f"🎊 *פתיחת שנה חדשה*\n\n"
+        f"זה יארכיב קודם את כל נתוני {year} (יישלח אליך קובץ מלא),\n"
+        f"ורק אחר כך יאפס את *כל 12 החודשים* יחד.\n\n"
+        f"מה לאפס בכל החודשים?",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📊 ביצוע (הוצאות) בלבד", callback_data="newyearwhat:actual")],
+            [InlineKeyboardButton("🎯 יעד (תקציב) בלבד",     callback_data="newyearwhat:budget")],
+            [InlineKeyboardButton("🗑️ הכל (יעד + ביצוע)",    callback_data="newyearwhat:both")],
+            [InlineKeyboardButton("❌ ביטול", callback_data="cancel")],
+        ]),
         parse_mode="Markdown",
     )
 
@@ -1348,6 +1368,95 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown",
         )
 
+    elif data.startswith("newyearwhat:"):
+        mode = data.split(":")[1]
+        year = datetime.now().year
+        desc = {
+            "actual": "• כל ההוצאות שנרשמו ב-12 החודשים יימחקו\n• יעדי התקציב יישמרו",
+            "budget": "• יעדי התקציב ב-12 החודשים יימחקו\n• ההוצאות שנרשמו יישמרו",
+            "both":   "• כל ההוצאות וגם יעדי התקציב ב-12 החודשים יימחקו",
+        }[mode]
+        await query.edit_message_text(
+            f"⚠️ *פתיחת שנה חדשה*\n\n"
+            f"• תחילה יישלח אליך ארכיון מלא של נתוני {year}\n"
+            f"{desc}\n"
+            f"• *אין דרך חזרה!*\n\n"
+            f"בטוח שרוצה להמשיך?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎊 כן, פתח שנה חדשה", callback_data=f"confirmnewyear:{mode}")],
+                [InlineKeyboardButton("❌ ביטול", callback_data="cancel")],
+            ]),
+            parse_mode="Markdown",
+        )
+
+    elif data.startswith("confirmnewyear:"):
+        mode = data.split(":")[1]
+        clear_actual = mode in ("actual", "both")
+        clear_budget = mode in ("budget", "both")
+        year = datetime.now().year
+
+        excel_path = os.getenv("EXCEL_PATH", "")
+        if not excel_path or not os.path.exists(excel_path):
+            await query.edit_message_text("⚠️ קובץ האקסל לא נמצא")
+            return
+
+        await query.edit_message_text("⏳ יוצר ארכיון...")
+        archive_name = f"תקציב_ארכיון_{year}.xlsx"
+        archive_path = os.path.join(os.path.dirname(excel_path), archive_name)
+        try:
+            shutil.copy2(excel_path, archive_path)
+        except Exception as exc:
+            logging.error("newyear archive copy failed: %s", exc)
+            await query.edit_message_text(f"⚠️ שגיאה ביצירת ארכיון: {exc}")
+            return
+
+        try:
+            await context.bot.send_document(
+                chat_id=query.message.chat_id,
+                document=open(archive_path, "rb"),
+                filename=archive_name,
+                caption=f"📦 ארכיון מלא של נתוני {year} — שמור את הקובץ הזה במקום בטוח",
+            )
+        except Exception as exc:
+            logging.error("newyear archive send failed: %s", exc)
+
+        drive_note = ""
+        try:
+            import drive_backup
+            ok, msg = drive_backup.backup_to_drive(archive_path)
+            drive_note = f"\n{msg}" if ok else f"\n⚠️ גיבוי ל-Drive לא בוצע: {msg}"
+        except Exception as exc:
+            drive_note = f"\n⚠️ גיבוי ל-Drive נכשל: {exc}"
+
+        await query.edit_message_text("⏳ מאפס את כל 12 החודשים...")
+        loop = asyncio.get_event_loop()
+        total_cleared = 0
+        errors = []
+        for num in range(1, 13):
+            sheet_name = excel_handler.MONTH_SHEETS[num]
+            try:
+                cleared = await loop.run_in_executor(
+                    None, excel_handler.reset_month, sheet_name, clear_actual, clear_budget
+                )
+                total_cleared += cleared
+            except Exception as exc:
+                errors.append(f"{sheet_name.strip()}: {exc}")
+
+        saved_note = {
+            "actual": "יעדי התקציב נשמרו",
+            "budget": "ההוצאות נשמרו",
+            "both":   "הכל אופס",
+        }[mode]
+        summary = (
+            f"✅ *שנה חדשה נפתחה!*\n\n"
+            f"📦 ארכיון {year} נשלח אליך למעלה{drive_note}\n\n"
+            f"🗑️ אופסו 12 החודשים — {saved_note}\n"
+            f"נמחקו {total_cleared} ערכים בסה\"כ"
+        )
+        if errors:
+            summary += "\n\n⚠️ שגיאות:\n" + "\n".join(errors)
+        await query.edit_message_text(summary, parse_mode="Markdown")
+
     elif data.startswith("undoexp:"):
         # undoexp:row:col:month_num — undo the specific expense cell written
         parts      = data.split(":")
@@ -1894,6 +2003,7 @@ def main():
     app.add_handler(CommandHandler("export",     cmd_export))
     app.add_handler(CommandHandler("backup",     cmd_backup))
     app.add_handler(CommandHandler("resetmonth", cmd_resetmonth))
+    app.add_handler(CommandHandler("newyear",    cmd_newyear))
     app.add_handler(CommandHandler("undo",       cmd_undo))
     app.add_handler(CommandHandler("who",        cmd_who))
     app.add_handler(CommandHandler("debug",      cmd_debug))
