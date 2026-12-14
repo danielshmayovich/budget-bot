@@ -59,9 +59,12 @@ def create_year_sheets(year):
     """Create 12 blank sheets for `year` (budget + actual both empty), copied
     from the base month-sheet structure. Existing sheets for that year are
     left as-is (safe to call again). The base year's sheets are never touched.
+    Each new sheet is placed right after its base month sheet, so e.g.
+    "ינואר 2027" sits right next to "ינואר", instead of being appended at
+    the very end of the tab list where it's easy to miss.
     """
     wb = _load_wb(write=True)
-    created, skipped = [], []
+    created, skipped, created_titles = [], [], []
     try:
         for num in range(1, 13):
             base_name = MONTH_SHEETS[num]
@@ -77,6 +80,20 @@ def create_year_sheets(year):
                     for c in range(COL_EXP_START, COL_EXP_END + 1):
                         new_ws.cell(r, c).value = None
             created.append(new_name.strip())
+            created_titles.append(new_name)
+
+        if created_titles:
+            new_titles = set(created_titles)
+            order = [n for n in wb.sheetnames if n not in new_titles]
+            rebuilt = []
+            for n in order:
+                rebuilt.append(n)
+                for num in range(1, 13):
+                    if n == MONTH_SHEETS[num]:
+                        candidate = sheet_for_month(num, year)
+                        if candidate in new_titles:
+                            rebuilt.append(candidate)
+            wb._sheets = [wb[n] for n in rebuilt]
     except Exception as e:
         wb.close()
         raise IOError(f"שגיאה ביצירת גיליונות לשנת {year}: {e}") from e
