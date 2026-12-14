@@ -74,6 +74,11 @@ def create_year_sheets(year):
                 continue
             new_ws = wb.copy_worksheet(wb[base_name])
             new_ws.title = new_name
+            # copy_worksheet() doesn't carry over sheet-level view settings
+            src_ws = wb[base_name]
+            new_ws.sheet_view.rightToLeft = src_ws.sheet_view.rightToLeft
+            new_ws.freeze_panes = src_ws.freeze_panes
+            new_ws.sheet_properties.tabColor = src_ws.sheet_properties.tabColor
             for row_range in [(EXPENSE_START_ROW, EXPENSE_END_ROW), (INCOME_START_ROW, CAT_END_ROW)]:
                 for r in range(row_range[0], row_range[1] + 1):
                     new_ws.cell(r, COL_BUDGET).value = None
