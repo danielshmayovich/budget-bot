@@ -286,24 +286,24 @@ def make_budget_month_keyboard(row, amount):
 def make_month_keyboard(pay_type, row, amount):
     now = datetime.now()
     months = excel_handler.MONTH_SHEETS
-    try:
-        years = excel_handler.available_years()
-    except Exception:
-        years = [excel_handler.BASE_YEAR]
     rows = []
     row_btns = []
     for num in range(1, 13):
         base_label = months[num].strip()
-        for year in years:
-            label = f"{base_label} {year}" if len(years) > 1 else base_label
-            if num == now.month and year == now.year:
-                label = f"• {label} •"
-            row_btns.append(InlineKeyboardButton(
-                label, callback_data=f"month:{num}:{year}:{pay_type}:{row}:{amount}"
-            ))
-            if len(row_btns) == 3:
-                rows.append(row_btns)
-                row_btns = []
+        try:
+            year = excel_handler.default_year_for_month(num)
+        except Exception:
+            year = now.year
+        # Only show the year when it differs from the current one, to avoid clutter
+        label = base_label if year == now.year else f"{base_label} {year}"
+        if num == now.month and year == now.year:
+            label = f"• {label} •"
+        row_btns.append(InlineKeyboardButton(
+            label, callback_data=f"month:{num}:{year}:{pay_type}:{row}:{amount}"
+        ))
+        if len(row_btns) == 3:
+            rows.append(row_btns)
+            row_btns = []
     if row_btns:
         rows.append(row_btns)
     rows.append([InlineKeyboardButton("❌ ביטול", callback_data="cancel")])

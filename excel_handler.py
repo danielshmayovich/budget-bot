@@ -55,6 +55,16 @@ def current_sheet():
     return sheet_for_month(now.month, now.year)
 
 
+def default_year_for_month(month_num):
+    """The relevant year for `month_num`: the current year if that month hasn't
+    fully elapsed yet this year, otherwise the next year that has sheets."""
+    now = datetime.now()
+    for year in available_years():
+        if year > now.year or (year == now.year and month_num >= now.month):
+            return year
+    return max(available_years())
+
+
 def available_years():
     """Years that have a full set of month sheets, ascending (always includes BASE_YEAR)."""
     wb = _load_wb(write=False)
