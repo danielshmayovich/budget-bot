@@ -284,20 +284,26 @@ def make_budget_month_keyboard(row, amount):
 
 
 def make_month_keyboard(pay_type, row, amount):
-    current_month = datetime.now().month
+    now = datetime.now()
     months = excel_handler.MONTH_SHEETS
+    try:
+        years = excel_handler.available_years()
+    except Exception:
+        years = [excel_handler.BASE_YEAR]
     rows = []
     row_btns = []
     for num in range(1, 13):
-        label = months[num].strip()
-        if num == current_month:
-            label = f"• {label} •"
-        row_btns.append(InlineKeyboardButton(
-            label, callback_data=f"month:{num}:{pay_type}:{row}:{amount}"
-        ))
-        if len(row_btns) == 3:
-            rows.append(row_btns)
-            row_btns = []
+        base_label = months[num].strip()
+        for year in years:
+            label = f"{base_label} {year}" if len(years) > 1 else base_label
+            if num == now.month and year == now.year:
+                label = f"• {label} •"
+            row_btns.append(InlineKeyboardButton(
+                label, callback_data=f"month:{num}:{year}:{pay_type}:{row}:{amount}"
+            ))
+            if len(row_btns) == 3:
+                rows.append(row_btns)
+                row_btns = []
     if row_btns:
         rows.append(row_btns)
     rows.append([InlineKeyboardButton("❌ ביטול", callback_data="cancel")])
@@ -899,7 +905,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def _do_add_expense(query, context, month_num, pay_type, row, amount, name, pay_label, sheet_name):
+async def _do_add_expense(query, context, month_num, year, pay_type, row, amount, name, pay_label, sheet_name):
     """Save an expense to Excel, confirm to sender, and forward to other users."""
     sender_id = query.message.chat_id
     await query.edit_message_text(f"⏳ שומר {fmt(amount)} ₪...")
@@ -915,7 +921,7 @@ async def _do_add_expense(query, context, month_num, pay_type, row, amount, name
     col = result.get("col")
     undo_kb = (
         InlineKeyboardMarkup([[
-            InlineKeyboardButton("↩️ בטל הוספה", callback_data=f"undoexp:{row}:{col}:{month_num}")
+            InlineKeyboardButton("↩️ בטל הוספה", callback_data=f"undoexp:{row}:{col}:{month_num}:{year}")
         ]])
         if col else None
     )
@@ -991,13 +997,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif data.startswith("month:"):
-        # month:month_num:pay_type:row:amount → check budget, then add expense
+        # month:month_num:year:pay_type:row:amount → check budget, then add expense
         parts      = data.split(":")
         month_num  = int(parts[1])
-        pay_type   = parts[2]
-        row        = int(parts[3])
-        amount     = float(parts[4])
-        sheet_name = excel_handler.sheet_for_month(month_num)
+        year       = int(parts[2])
+        pay_type   = parts[3]
+        row        = int(parts[4])
+        amount     = float(parts[5])
+        sheet_name = excel_handler.sheet_for_month(month_num, year)
         name       = context.user_data.pop("pending_name", f"שורה {row}")
         pay_label  = PAY_LABELS.get(pay_type, pay_type)
 
@@ -1016,7 +1023,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             confirm_btn = InlineKeyboardButton(
                 "✅ הוסף בכל זאת" if after > budget else "✅ הוסף",
-                callback_data=f"confirmexp:{month_num}:{pay_type}:{row}:{amount}",
+                callback_data=f"confirmexp:{month_num}:{year}:{pay_type}:{row}:{amount}",
             )
             cancel_btn = InlineKeyboardButton("❌ ביטול", callback_data="cancel")
 
@@ -1035,7 +1042,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         avail    = sc["budget"] - sc["actual"]
                         transfer = min(overrun, avail)
                         label    = f"💸 מ-{sc['name'][:14]} (עודף {fmt(avail)} ₪)"
-                        cb       = f"transferbud:{sc['row']}:{row}:{transfer}:{month_num}:{pay_type}:{amount}"
+                        cb       = f"transferbud:{sc['row']}:{row}:{transfer}:{month_num}:{year}:{pay_type}:{amount}"
                         kb_rows.append([InlineKeyboardButton(label, callback_data=cb)])
 
                 kb_rows.append([confirm_btn])
@@ -1074,18 +1081,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 return
 
-        await _do_add_expense(query, context, month_num, pay_type, row, amount, name, pay_label, sheet_name)
+        await _do_add_expense(query, context, month_num, year, pay_type, row, amount, name, pay_label, sheet_name)
 
     elif data.startswith("transferbud:"):
-        # transferbud:from_row:to_row:transfer_amt:month_num:pay_type:expense_amount
+        # transferbud:from_row:to_row:transfer_amt:month_num:year:pay_type:expense_amount
         parts          = data.split(":")
         from_row       = int(parts[1])
         to_row         = int(parts[2])
         transfer_amt   = float(parts[3])
         month_num      = int(parts[4])
-        pay_type       = parts[5]
-        expense_amount = float(parts[6])
-        sheet_name     = excel_handler.sheet_for_month(month_num)
+        year           = int(parts[5])
+        pay_type       = parts[6]
+        expense_amount = float(parts[7])
+        sheet_name     = excel_handler.sheet_for_month(month_num, year)
         pay_label      = PAY_LABELS.get(pay_type, pay_type)
         sender_id      = query.message.chat_id
 
@@ -1147,10 +1155,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # User confirmed after seeing overrun / near-budget warning
         parts      = data.split(":")
         month_num  = int(parts[1])
-        pay_type   = parts[2]
-        row        = int(parts[3])
-        amount     = float(parts[4])
-        sheet_name = excel_handler.sheet_for_month(month_num)
+        year       = int(parts[2])
+        pay_type   = parts[3]
+        row        = int(parts[4])
+        amount     = float(parts[5])
+        sheet_name = excel_handler.sheet_for_month(month_num, year)
         pay_label  = PAY_LABELS.get(pay_type, pay_type)
         try:
             cats = excel_handler.get_categories(sheet_name)
@@ -1158,7 +1167,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             name = cat["name"] if cat else f"שורה {row}"
         except Exception:
             name = f"שורה {row}"
-        await _do_add_expense(query, context, month_num, pay_type, row, amount, name, pay_label, sheet_name)
+        await _do_add_expense(query, context, month_num, year, pay_type, row, amount, name, pay_label, sheet_name)
 
     elif data == "rebalance":
         sheet_name = excel_handler.current_sheet()
@@ -1387,12 +1396,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("\n".join(lines), parse_mode="Markdown")
 
     elif data.startswith("undoexp:"):
-        # undoexp:row:col:month_num — undo the specific expense cell written
+        # undoexp:row:col:month_num:year — undo the specific expense cell written
         parts      = data.split(":")
         row        = int(parts[1])
         col        = int(parts[2])
         month_num  = int(parts[3])
-        sheet_name = excel_handler.sheet_for_month(month_num)
+        year       = int(parts[4]) if len(parts) > 4 else excel_handler.BASE_YEAR
+        sheet_name = excel_handler.sheet_for_month(month_num, year)
         sender_id  = query.message.chat_id
         loop = asyncio.get_event_loop()
         try:

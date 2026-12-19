@@ -55,6 +55,25 @@ def current_sheet():
     return sheet_for_month(now.month, now.year)
 
 
+def available_years():
+    """Years that have a full set of month sheets, ascending (always includes BASE_YEAR)."""
+    wb = _load_wb(write=False)
+    try:
+        names = set(wb.sheetnames)
+    finally:
+        wb.close()
+    years = {BASE_YEAR}
+    for num in range(1, 13):
+        prefix = MONTH_SHEETS[num].strip()
+        for name in names:
+            stripped = name.strip()
+            if stripped == prefix:
+                continue
+            if stripped.startswith(prefix + " ") and stripped[len(prefix):].strip().isdigit():
+                years.add(int(stripped[len(prefix):].strip()))
+    return sorted(years)
+
+
 def create_year_sheets(year):
     """Create 12 blank sheets for `year` (budget + actual both empty), copied
     from the base month-sheet structure. Existing sheets for that year are
