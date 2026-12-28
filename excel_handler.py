@@ -55,18 +55,29 @@ def current_sheet():
     return sheet_for_month(now.month, now.year)
 
 
-def default_year_for_month(month_num):
+def default_year_for_month(month_num, years=None):
     """The relevant year for `month_num`: the current year if that month hasn't
     fully elapsed yet this year, otherwise the next year that has sheets."""
+    if years is None:
+        years = available_years()
     now = datetime.now()
-    for year in available_years():
+    for year in years:
         if year > now.year or (year == now.year and month_num >= now.month):
             return year
-    return max(available_years())
+    return max(years)
+
+
+_years_cache = None  # (years_list, timestamp)
 
 
 def available_years():
-    """Years that have a full set of month sheets, ascending (always includes BASE_YEAR)."""
+    """Years that have a full set of month sheets, ascending (always includes BASE_YEAR).
+    Cached briefly since this opens the whole workbook just to read sheet names."""
+    global _years_cache
+    now = time.time()
+    if _years_cache and now - _years_cache[1] < CACHE_TTL:
+        return _years_cache[0]
+
     wb = _load_wb(write=False)
     try:
         names = set(wb.sheetnames)
@@ -81,7 +92,9 @@ def available_years():
                 continue
             if stripped.startswith(prefix + " ") and stripped[len(prefix):].strip().isdigit():
                 years.add(int(stripped[len(prefix):].strip()))
-    return sorted(years)
+    result = sorted(years)
+    _years_cache = (result, now)
+    return result
 
 
 def create_year_sheets(year):
@@ -145,6 +158,8 @@ def create_year_sheets(year):
         raise IOError(f"שגיאה בשמירת הקובץ: {e}") from e
     wb.close()
     _cat_cache.clear()
+    global _years_cache
+    _years_cache = None
     return created, skipped
 
 

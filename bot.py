@@ -286,14 +286,15 @@ def make_budget_month_keyboard(row, amount):
 def make_month_keyboard(pay_type, row, amount):
     now = datetime.now()
     months = excel_handler.MONTH_SHEETS
+    try:
+        years = excel_handler.available_years()
+    except Exception:
+        years = [excel_handler.BASE_YEAR]
     rows = []
     row_btns = []
     for num in range(1, 13):
         base_label = months[num].strip()
-        try:
-            year = excel_handler.default_year_for_month(num)
-        except Exception:
-            year = now.year
+        year = excel_handler.default_year_for_month(num, years)
         # Only show the year when it differs from the current one, to avoid clutter
         label = base_label if year == now.year else f"{base_label} {year}"
         if num == now.month and year == now.year:
