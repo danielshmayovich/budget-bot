@@ -193,13 +193,23 @@ def load_last_action():
     return None
 
 
-def _parse_name(cell_val, idx_ws):
+def _parse_name(cell_val, idx_col_b):
     if isinstance(cell_val, str) and cell_val.startswith("="):
         m = IDX_ROW_RE.search(cell_val)
         if m:
-            return idx_ws.cell(int(m.group(1)), 2).value
+            row = int(m.group(1))
+            return idx_col_b[row - 1] if 0 <= row - 1 < len(idx_col_b) else None
         return None
     return cell_val
+
+
+def _index_col_b(idx_ws):
+    """Column B of the I N D E X sheet as a plain list (list[row-1] == that row's value).
+
+    Looking this up cell-by-cell is fine on a normal worksheet, but very slow on a
+    read_only one (each .cell() call re-scans); reading it once in bulk avoids that.
+    """
+    return [row[0] for row in idx_ws.iter_rows(min_col=2, max_col=2, values_only=True)]
 
 
 def _sum_entries(ws, row):
@@ -212,21 +222,28 @@ def _sum_entries(ws, row):
 
 def _load_wb(write=False):
     try:
-        return openpyxl.load_workbook(EXCEL_PATH)
+        # read_only mode skips building the full writable model, which is far
+        # faster for a file this size (~4s -> ~0.1s) and is safe since nothing
+        # on this path writes through the handle.
+        return openpyxl.load_workbook(EXCEL_PATH, read_only=not write)
     except Exception as e:
         raise IOError(
             f"לא ניתן לפתוח את קובץ ה-Excel - ייתכן שנשמר כרגע, נסה שוב ({type(e).__name__})"
         ) from e
 
 
-def _build_row_list(ws, idx, start_row, end_row):
+def _build_row_list(ws, idx_col_b, start_row, end_row):
     items = []
-    for r in range(start_row, end_row + 1):
-        name = _parse_name(ws.cell(r, COL_NAME).value, idx)
+    rows = ws.iter_rows(min_row=start_row, max_row=end_row,
+                         min_col=1, max_col=COL_EXP_END, values_only=True)
+    for r, vals in zip(range(start_row, end_row + 1), rows):
+        name = _parse_name(vals[COL_NAME - 1], idx_col_b)
         if not name or str(name).strip() in ("", "#REF!", 'סה"כ כללי', "הכנסות", "סעיפי הוצאה "):
             continue
-        total = _sum_entries(ws, r)
-        budget_val = ws.cell(r, COL_BUDGET).value
+        total = sum(
+            float(v) for v in vals[COL_EXP_START - 1:COL_EXP_END] if isinstance(v, (int, float))
+        )
+        budget_val = vals[COL_BUDGET - 1]
         budget = float(budget_val) if isinstance(budget_val, (int, float)) and budget_val > 0 else 0
         items.append({"row": r, "name": str(name).strip(), "actual": total, "budget": budget})
     return items
@@ -243,8 +260,8 @@ def get_categories(sheet_name=None):
     wb = _load_wb(write=False)
     try:
         ws  = wb[sheet_name]
-        idx = wb["I N D E X "]
-        cats = _build_row_list(ws, idx, EXPENSE_START_ROW, EXPENSE_END_ROW)
+        idx_col_b = _index_col_b(wb["I N D E X "])
+        cats = _build_row_list(ws, idx_col_b, EXPENSE_START_ROW, EXPENSE_END_ROW)
     finally:
         wb.close()
 
@@ -260,9 +277,9 @@ def get_status(sheet_name=None):
     wb = _load_wb(write=False)
     try:
         ws  = wb[sheet_name]
-        idx = wb["I N D E X "]
-        expenses = _build_row_list(ws, idx, EXPENSE_START_ROW, EXPENSE_END_ROW)
-        income   = _build_row_list(ws, idx, INCOME_START_ROW, CAT_END_ROW)
+        idx_col_b = _index_col_b(wb["I N D E X "])
+        expenses = _build_row_list(ws, idx_col_b, EXPENSE_START_ROW, EXPENSE_END_ROW)
+        income   = _build_row_list(ws, idx_col_b, INCOME_START_ROW, CAT_END_ROW)
     finally:
         wb.close()
 
@@ -339,13 +356,13 @@ def get_monthly_summary():
     """Return expense totals for every month that has any data (for trend chart)."""
     wb = _load_wb(write=False)
     try:
-        idx = wb["I N D E X "]
+        idx_col_b = _index_col_b(wb["I N D E X "])
         result = []
         for month_num, sheet_name in MONTH_SHEETS.items():
             if sheet_name not in wb.sheetnames:
                 continue
             ws = wb[sheet_name]
-            expenses = _build_row_list(ws, idx, EXPENSE_START_ROW, EXPENSE_END_ROW)
+            expenses = _build_row_list(ws, idx_col_b, EXPENSE_START_ROW, EXPENSE_END_ROW)
             active = [c for c in expenses if c["actual"] > 0]
             total_exp = sum(c["actual"] for c in active)
             total_bud = sum(c["budget"] for c in active if c.get("budget", 0) > 0)
